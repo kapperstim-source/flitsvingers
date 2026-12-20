@@ -18,7 +18,7 @@ const IMG = p => 'assets/img/flits_' + p + '.webp';
 
 /* ================= opslag ================= */
 const LS = 'flitsvingers_app_v2';
-const DEF_SETTINGS = { voice: true, sfx: true, muziek: true, errSound: false, dys: false, calm: false, kbd: true, hands: true, world3d: true };
+const DEF_SETTINGS = { voice: true, sfx: true, muziek: true, errSound: false, dys: false, calm: false, kbd: true, hands: true, world3d: true, spiek: false };
 const rid = (n = 10) => { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; const r = crypto.getRandomValues(new Uint8Array(n)); for (const x of r) s += a[x % a.length]; return s; };
 function newProfile(nick, color) {
   return { id: rid(10), nick: nick || 'Speler', color: color || '#3a5bff', settings: { ...DEF_SETTINGS }, lessons: {}, xp: 0, days: {}, errs: {}, badges: {}, best: { apm: 0 }, proef: [], diploma: null, munten: 0, kart: {}, bezit: {}, vinger: {}, updated: Date.now() };
@@ -593,6 +593,7 @@ document.addEventListener('visibilitychange', () => {
   if (WG) WG.pauze(document.hidden || screen !== 'garage');
 });
 function show(id) {
+  if (id !== 'ex') kijkUit();   // spiek-check: camera uit zodra je de les verlaat
   screen = id;
   $('#loading').style.display = 'none';
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === 's-' + id));
@@ -780,6 +781,7 @@ function openLesson(id) {
     setNextKeys(kb, keysShown);
     const h = $('#hands-intro'); renderHands(h); setFingers(h, keysShown.map(k => FMAP[k]).filter(Boolean));
   }
+  spiekLijn();
   show('intro');
   play('intro_' + id);
 }
@@ -995,6 +997,220 @@ function finishTypcheck(apm, fout) {
   $('#tc-les1').onclick = () => { R = null; openLesson(1); };
   sfx('win');
 }
+/* ================= spiek-check (sinds 20-12-2026, voorloper: de proefles "kijkles" van 1-11-2026) =================
+   Flits ziet via de camera (assets/js/kijkcheck.js, gezichtsherkenningspunten van Google MediaPipe, draait in deze browser) of het
+   kind naar het scherm kijkt of naar de toetsen. Staat standaard UIT; een ouder zet hem aan bij Instellingen of op het lesscherm
+   (settings.spiek) en kan hem altijd weer uitzetten. Met de check aan: voor de les camera aan en ijken (scherm, dan toetsen),
+   daarna de gewone les. Telt niet in de garage (nieuwe letters leren: kijken mag), in het herhaal-rondje, bij de typ-check en
+   bij examens, en ook niet in de eerste seconde van een oefening (vingers klaarleggen).
+   Lukt de camera of het ijken niet, dan gaat de les gewoon door zonder. Er wordt nooit beeld bewaard of verstuurd; alleen per les
+   hoe vaak en hoe lang Flits het kind zag kijken (S.spiek, hooguit 60 lessen). */
+let KC = null, spiekBeurt = 0, spiekNaWelkom = false, kijkHerinner = 0, kijkT = 0, kijkTraag = 0;
+/* kart remt af (Tim, 2-11-2026, "Kart remt af" i.p.v. typen blokkeren): in de tunnel en de race telt elke milliseconde kijken als
+   straftijd. De kart rijdt dan op de plek waar je typen was, zoveel tijd geleden (hij remt dus zolang je kijkt en blijft daarna
+   zoveel achter). In de race telt de straftijd ook mee voor wie er wint. In de training blijft het bij de waarschuwing. */
+const kijkRemt = () => !!(R && R.kijk && R.kijk.nu && R.ex && (R.ex.blind || R.ex.kind === 'race'));
+const kijkTelt = () => !!(KC && R && R.kijk && R.kijk.nu && R.t0 && !R.waiting && screen === 'ex' && performance.now() - R.t0 > 1000);
+function kijkPos(t) { const h = R.kijk.hist; for (let i = h.length - 1; i >= 0; i--) if (h[i][0] <= t) return h[i][1]; return 0; }
+const kijkKidF = () => kijkRemt() && R.t0 && R.kijk.straf > 0 ? kijkPos(performance.now() - R.kijk.straf) / R.text.length : R.pos / R.text.length;
+function kijkPreview() {
+  let w = $('#kijk-cam'); if (w) return w.querySelector('video');
+  w = mk('div'); w.id = 'kijk-cam';
+  // rechtsboven, onder de munten en de combo: linksonder zit in 3D de tekstballon van Flits
+  w.style.cssText = 'position:fixed;right:26px;top:118px;z-index:9999;width:124px;text-align:center;font:600 12px Fredoka,sans-serif;color:#17245a;pointer-events:none';
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.setAttribute('playsinline', '');
+  v.style.cssText = 'width:124px;aspect-ratio:4/3;object-fit:cover;transform:scaleX(-1);border-radius:10px;border:2px solid #17245a;background:#2a2f45;display:block';
+  const t = mk('div'); t.style.cssText = 'margin-top:4px;background:#fff7ec;border-radius:6px;padding:2px 4px';
+  const b = mk('button', '', 'zet uit'); b.type = 'button'; b.id = 'kijk-uit'; b.tabIndex = -1;
+  b.style.cssText = 'pointer-events:auto;background:none;border:0;padding:0 2px;font:inherit;color:inherit;text-decoration:underline;cursor:pointer';
+  b.onmousedown = e => e.preventDefault();   // de typ-focus blijft waar hij is
+  b.onclick = () => spiekLesUit('knop');
+  t.append('Flits let op · ', b);
+  w.append(v, t); document.body.append(w); return v;
+}
+/* in de gewone weergave (zonder 3D) staat het camerabeeld rechtsonder in het typvak; in 3D blijft het rechtsboven zweven */
+function kijkPlek() {
+  const w = $('#kijk-cam'), vak = $('#typebox'); vak.classList.toggle('metcam', !!w && !R.w3); if (!w) return;
+  Object.assign(w.style, R.w3 ? { position: 'fixed', right: '26px', top: '118px', bottom: 'auto', zIndex: 9999 } : { position: 'absolute', right: '16px', top: 'auto', bottom: '14px', zIndex: 1 });
+  const thuis = R.w3 ? document.body : vak; if (w.parentNode !== thuis) { thuis.append(w); const v = w.querySelector('video'); if (v && v.paused) v.play().catch(() => {}); }
+}
+/* camera uit en alles wat nog aan het laden is afbreken */
+function kijkUit() { spiekBeurt++; if (KC) { try { KC.stop(); } catch (e) {} KC = null; } const w = $('#kijk-cam'); if (w) w.remove(); $('#typebox').classList.remove('metcam'); }
+addEventListener('pagehide', kijkUit);
+function kijkModal(pose, kop, tekst, extra = '') {
+  openModal('<img class="welcomeimg" src="' + IMG(pose) + '" alt="">' + '<h2 style="text-align:center">' + H(kop) + '</h2>' +
+    '<p style="margin:8px 0 14px;text-align:center">' + tekst + '</p>' + extra, { noClose: true });
+}
+const kijkBalk = ms => '<div style="height:4px;background:rgba(23,36,90,.15);border-radius:2px;overflow:hidden"><span style="display:block;height:100%;width:0;background:#17245a;animation:kijkbalk ' + ms + 'ms linear forwards"></span></div>' +
+  '<style>@keyframes kijkbalk{to{width:100%}}</style>';
+
+/* per camerabeeldje: kijkmoment tellen, Flits laten waarschuwen en in de tunnel en de race de kart laten remmen */
+function spiekBeeld(b) {
+  const nu = performance.now(), ruw = kijkT ? Math.min(1000, nu - kijkT) : 0, dt = Math.min(400, ruw); kijkT = nu;
+  if (!kijkTelt()) { if (R && R.kijk) R.kijk.bezig = false; kijkTraag = 0; return; }
+  kijkTraag = KC.fps && KC.fps < (KC.model && KC.model.werker ? 3 : 5) ? kijkTraag + ruw : 0;   // te trage computer: check uit (naast het spel mag hij rustiger lopen)
+  if (kijkTraag > 8000) return spiekLesUit('traag');
+  const k = R.kijk.nu, remt = kijkRemt();
+  k.tot += dt; if (b.gezicht) k.zien += dt;
+  if (KC.kijkt && !KC.weg) {
+    const nieuw = !R.kijk.bezig;
+    k.ms += dt;
+    if (remt) { R.kijk.straf += dt; k.straf += dt; }
+    if (nieuw) { R.kijk.bezig = true; k.kijk++; if (remt && R.w3) W.fout(); }
+    if (nieuw || nu - kijkHerinner > 4000) {   // blijft het kind kijken, dan om de 4 seconden nog een keer
+      kijkHerinner = nu;
+      setFlits('wijs', nieuw ? (remt ? 'Oei, ik zag je kijken! Je kart remt af.' : 'Oei, ik zag je kijken! Ogen op het scherm.')
+        : remt ? 'Ogen op het scherm, dan rijdt je kart weer!' : 'Ogen op het scherm! Voel de bobbeltjes op de F en de J.', 2200);
+    }
+  } else if (!KC.kijkt) R.kijk.bezig = false;
+  if (R.w3 && remt && R.kijk.straf > 0) W.kid(kijkKidF());
+}
+/* camera en model starten; geeft {ok}, {fout: uitleg} of {weg} (intussen afgebroken) terug */
+async function spiekCamera() {
+  kijkUit();
+  const beurt = spiekBeurt, weg = () => beurt !== spiekBeurt;
+  let kc = null;
+  try {
+    const { KijkCheck } = await import(new URL('assets/js/kijkcheck.js?v=5', location.href).href);
+    if (weg()) return { weg: true };
+    kc = KC = new KijkCheck(kijkPreview(), {
+      opBeeld: spiekBeeld,
+      opWeg: () => { if (kijkTelt()) setFlits('rustig', 'Ik zie je niet goed. Ga recht voor de laptop zitten.', 2500); }
+    });
+    await kc.start();
+    let licht = 0;
+    for (let i = 0; i < 10 && licht < 12 && !weg(); i++) { await new Promise(r => setTimeout(r, 250)); if (!weg()) licht = kc.helderheid(); }
+    if (weg()) { kc.stop(); return { weg: true }; }
+    if (licht < 12) { kijkUit(); tel('spiekcheck-mislukt-zwart', 'Spiek-check: zwart beeld'); return { fout: 'Ik krijg alleen een zwart beeld van de camera. Zit er een schuifje voor de camera, of gebruikt een ander programma (Teams, Zoom) hem?' }; }
+    return { ok: true };
+  } catch (e) {
+    if (kc) kc.stop();
+    if (weg()) return { weg: true };
+    kijkUit();
+    tel('spiekcheck-mislukt-' + (e && e.nl ? 'camera' : 'laden'), 'Spiek-check start niet');
+    return { fout: e && e.nl ? e.message : 'De spiek-check laadt niet. Controleer je internetverbinding en probeer het opnieuw.' };
+  }
+}
+
+/* ---- aanzetten door de ouder (Instellingen, het lesscherm of cursus.html?spiekcheck) ---- */
+function openSpiek() {
+  if (!S) { spiekNaWelkom = true; return; }
+  if (S.settings.spiek) return spiekKlaar();
+  tel('spiekcheck-uitleg', 'Spiek-check uitleg');
+  openModal('<img class="welcomeimg" src="' + IMG('wijs') + '" alt="">' +
+    '<h2 style="text-align:center">Spiek-check aanzetten</h2>' +
+    '<p style="margin:8px 0 10px">Flits ziet met de camera van de laptop of je kind naar het scherm kijkt of naar de toetsen. Spiekt je kind, dan zegt Flits dat meteen. In de tunnel en de race remt de kart dan ook af.</p>' +
+    '<p style="margin:0 0 12px;font-size:14px"><b>Voor de ouder:</b> het camerabeeld blijft op deze computer. Er gaat geen beeld naar ons of naar anderen, en we bewaren geen foto of video. We bewaren alleen hoe vaak en hoe lang Flits je kind zag kijken. Flits kan zich vergissen, vooral bij weinig licht. <a href="privacy.html#spiek-check" target="_blank" rel="noopener">Meer over privacy</a></p>' +
+    '<label class="check"><input type="checkbox" id="sp-ok"><span>Ik ben de ouder of verzorger en vind het goed dat de camera aangaat tijdens de lessen.</span></label>' +
+    '<button class="btn" id="sp-aan" style="width:100%;margin-top:14px" disabled>Zet de spiek-check aan</button>' +
+    '<p id="sp-fout" style="margin-top:12px;font-weight:700;color:#c62f34" role="alert" hidden></p>' +
+    '<p style="text-align:center;margin-top:12px;font-size:14px"><a href="#" id="sp-niet">Liever niet</a></p>');
+  const knop = $('#sp-aan'), fout = $('#sp-fout');
+  $('#sp-ok').onchange = e => { knop.disabled = !e.target.checked; };
+  $('#sp-niet').onclick = e => { e.preventDefault(); kijkUit(); closeModal(); };
+  knop.onclick = async () => {
+    knop.disabled = true; knop.textContent = 'De camera gaat aan...'; fout.hidden = true;
+    const u = await spiekCamera();
+    if (u.weg || !knop.isConnected || $('#modal').hidden) return kijkUit();
+    if (u.fout) { knop.disabled = false; knop.textContent = 'Probeer het opnieuw'; fout.textContent = u.fout; fout.hidden = false; return; }
+    kijkUit(); S.settings.spiek = true; save(); spiekLijn();
+    tel('spiekcheck-aan', 'Spiek-check aangezet');
+    spiekKlaar();
+  };
+}
+function spiekKlaar() {
+  openModal('<img class="welcomeimg" src="' + IMG('duim') + '" alt="">' +
+    '<h2 style="text-align:center">De spiek-check staat aan</h2>' +
+    '<p style="margin:8px 0 16px">Voor elke les kijk je eerst een paar tellen naar Flits en dan naar je handen. Zo leert hij hoe jij kijkt. In de garage mag je nog spieken, op de baan niet meer.</p>' +
+    '<button class="btn" id="sp-verder" style="width:100%">' + (screen === 'intro' ? 'Begin met de les' : 'Naar de route') + '</button>' +
+    '<p style="text-align:center;margin-top:12px;font-size:14px">Uitzetten kan altijd bij Instellingen, of tijdens de les onder het camerabeeld.</p>');
+  $('#sp-verder').onclick = () => { closeModal(); if (screen === 'intro') startLesson(); };
+}
+function spiekZetUit() { S.settings.spiek = false; save(); kijkUit(); spiekLijn(); tel('spiekcheck-uit', 'Spiek-check uitgezet'); toast('De spiek-check staat uit.'); }
+/* regel onder de startknop van elke les: aan of uit, met één klik te wisselen */
+function spiekLijn() {
+  const p = $('#intro-spiek'); if (!p || !S) return;
+  const aan = !!S.settings.spiek;
+  p.hidden = !curLesson || curLesson.soort === 'proef' || curLesson.soort === 'examen';
+  p.innerHTML = aan ? 'De spiek-check staat aan: Flits let op je ogen. <button type="button" class="tekstknop">Zet uit</button>'
+    : 'Echt blind leren typen? Met de spiek-check ziet Flits of je naar de toetsen kijkt. <button type="button" class="tekstknop">Zet aan</button>';
+  p.querySelector('button').onclick = () => { if (S.settings.spiek) spiekZetUit(); else openSpiek(); };
+}
+
+/* ---- voor de les: camera aan en ijken ---- */
+const spiekZonderLink = '<p style="text-align:center;margin-top:12px;font-size:14px"><a href="#" id="sp-zonder">Deze les zonder spiek-check</a></p>';
+function bindZonder() { $('#sp-zonder').onclick = e => { e.preventDefault(); kijkUit(); tel('spiekcheck-les-overgeslagen', 'Les zonder spiek-check'); closeModal(); startLesson(true); }; }
+async function spiekVoorLes() {
+  kijkModal('zwaai', 'Flits zet de camera aan', 'De eerste keer duurt dat iets langer. Vraagt de browser of de camera aan mag? Kies dan Toestaan.', spiekZonderLink);
+  bindZonder();
+  const u = await spiekCamera();
+  if (u.weg) return;
+  if (u.fout) return spiekOpnieuw(u.fout, spiekVoorLes);
+  spiekIjk();
+}
+async function spiekIjk() {
+  const beurt = spiekBeurt, kc = KC;
+  kijkModal('zwaai', 'Kijk naar mij', 'Kijk hier naar het scherm, naar mij. Niet bewegen!', kijkBalk(3500));
+  await kc.ijk('scherm', 3500);
+  if (beurt !== spiekBeurt) return;
+  kijkModal('blind', 'Kijk nu naar je handen', 'Kijk omlaag naar je toetsenbord, alsof je een letter zoekt.', kijkBalk(3500));
+  await kc.ijk('toetsen', 3500);
+  if (beurt !== spiekBeurt) return;
+  const u = kc.maakScore();
+  if (!u.goed) {
+    const donker = kc.helderheid() < 45 ? ' Het beeld is erg donker: zet een lamp aan, voor je en niet achter je.' : '';
+    return spiekOpnieuw((u.reden === 'gezicht' ? 'Ik zag je gezicht niet goed. Ga recht voor de laptop zitten.' : u.reden === 'verschil' ? 'Ik zag bijna geen verschil. Kijk de tweede keer echt omlaag naar je handen.'
+      : 'Ik zag het verschil maar half. Kijk eerst echt naar mij en daarna echt naar je handen.') + donker, spiekIjk);
+  }
+  tel('spiekcheck-les', 'Les met spiek-check');
+  closeModal(); startLesson(true);
+}
+function spiekOpnieuw(tekst, actie) {
+  if (actie === spiekIjk && KC) KC.ijking = null;   // een half gelukte ijking telt niet
+  kijkModal('rustig', 'Nog niet helemaal', H(tekst), '<button class="btn" id="sp-nog" style="width:100%">Nog een keer</button>' + spiekZonderLink);
+  $('#sp-nog').onclick = () => actie();
+  $('#sp-nog').focus();
+  bindZonder();
+}
+/* tijdens de les uit: met de knop onder het camerabeeld, of vanzelf op een te trage computer. De les loopt gewoon door. */
+function spiekLesUit(reden) {
+  if (R && R.kijk) { if (R.kijk.nu) kijkAf(); R.kijkPer = R.kijk.per; R.kijk = null; }
+  kijkUit();
+  tel('spiekcheck-les-uit-' + reden, 'Spiek-check tijdens de les uit');
+  toast(reden === 'traag' ? 'Deze computer is te traag voor de spiek-check. Je les gaat gewoon door.' : 'De spiek-check is uit voor deze les.');
+  if (screen === 'ex') setTimeout(focusSink, 0);
+}
+
+/* ---- na een oefening en na de les ---- */
+function kijkAf() { const nu = R.kijk.nu; R.kijk.nu = null; R.kijk.bezig = false; R.kijk.per.push(nu); return nu; }
+const kijkGezien = k => k.tot > 0 && k.zien >= .6 * k.tot;   // alleen iets zeggen als Flits het gezicht ook echt zag
+const sec = n => n + (n === 1 ? ' seconde' : ' seconden');
+const kijkZin = k => !kijkGezien(k) ? 'Flits kon je gezicht niet goed zien, dus deze oefening telt niet mee voor de spiek-check.'
+  : (k.kijk ? 'Flits zag je ' + k.kijk + ' keer naar je toetsen kijken.' : 'Flits zag je geen enkele keer spieken. Knap!') +
+    (k.straf >= 500 ? ' Je kart remde daardoor ' + sec(Math.round(k.straf / 1000)) + ' af.' : '');
+/* telling van de hele les: in het profiel (voor het kind en het ouderoverzicht) en voor het resultaatscherm */
+function spiekUitslag() {
+  const per = ((R.kijk && R.kijk.per) || R.kijkPer || []).filter(kijkGezien), som = f => per.reduce((a, k) => a + f(k), 0);
+  const t = Math.round(som(k => k.tot) / 1000);
+  if (t < 20) return null;
+  S.spiek = Array.isArray(S.spiek) ? S.spiek : [];
+  const vorige = S.spiek[S.spiek.length - 1] || null, u = { d: today(), l: R.lesson.id, n: som(k => k.kijk), s: Math.round(som(k => k.ms) / 1000), t };
+  S.spiek = S.spiek.concat(u).slice(-60);
+  return { n: u.n, rem: Math.round(som(k => k.straf) / 1000), vorige: vorige && vorige.n };
+}
+const spiekTekst = u => !u ? '' : '<p>' + (u.n ? 'Flits zag je <b>' + u.n + ' keer</b> naar je toetsen kijken' + (u.rem >= 1 ? ', daardoor remde je kart ' + sec(u.rem) + ' af.' : '.')
+  : 'Flits zag je <b>geen enkele keer</b> naar je toetsen kijken. Echt blind getypt!') + (u.vorige != null && u.n < u.vorige ? ' De vorige keer was het nog ' + u.vorige + ' keer.' : '') + '</p>';
+/* regel voor de ouder, bij Voor ouders (staat niet in de weekmail) */
+function spiekOuders(p) {
+  const alle = Array.isArray(p.spiek) ? p.spiek : [], dagen = new Set(), d = new Date();
+  for (let i = 0; i < 7; i++) { dagen.add(dayKey(d)); d.setDate(d.getDate() - 1); }
+  const w = alle.filter(x => dagen.has(x.d)), n = w.reduce((a, x) => a + x.n, 0), naam = H(p.nick);
+  const en = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' en ' + a[a.length - 1];
+  return '<p style="margin:10px 0 14px"><b>Spiek-check van ' + naam + ':</b> staat ' + (p.settings && p.settings.spiek ? 'aan' : 'uit') + '. ' +
+    (w.length ? 'In de afgelopen 7 dagen keek Flits in ' + w.length + (w.length === 1 ? ' les' : ' lessen') + ' mee. Hij zag ' + naam + (n ? ' ' + n + ' keer' : ' geen enkele keer') + ' naar de toetsen kijken' +
+      (w.length > 1 && n ? ', per les ' + en(w.slice(-8).map(x => String(x.n))) + ' keer' : '') + '.'
+      : p.settings && p.settings.spiek ? 'Na de eerste les zie je hier hoe vaak ' + naam + ' naar de toetsen keek.' : 'Je zet hem aan bij Instellingen. Dan zie je hier hoe vaak ' + naam + ' naar de toetsen kijkt.') + '</p>';
+}
 /* letter -> les waarin hij erbij komt, en letter -> vinger (voor het rapport) */
 function lesVanLetter() { const m = {}; LES.forEach(L => L.nieuw.forEach(k => { if (/^[a-z]$/.test(k) && !m[k]) m[k] = L.id; })); return m; }
 function openRapport() {
@@ -1032,12 +1248,13 @@ function vervolgMailen() {
     .catch(() => {});   // lukt het niet, dan probeert de volgende les het opnieuw
 }
 
-function startLesson() {
+function startLesson(gecheckt) {
   if (!curLesson) return;
   stopAudio(); ac();
   const L = curLesson;
   const examLike = L.soort === 'proef' || L.soort === 'examen';
   if (examLike && L.soort === 'examen' && !$('#parentok').checked) return;
+  if (!examLike && S.settings.spiek && gecheckt !== true) return spiekVoorLes();   // eerst camera en ijken, daarna startLesson(true)
   const dipName = examLike && $('#dipname') ? $('#dipname').value.trim().slice(0, 30) : '';
   const plan = examLike ? [] : lesPlan(L);
   /* opwarmen: elke les begint (na de garage) met de lastige letters van de vorige les en de zwakste letters uit de meting, als het kind die al kent */
@@ -1045,7 +1262,8 @@ function startLesson() {
   const warm = examLike ? [] : [...new Set([...(S.lastTricky || []), ...zwaksteLetters(al, L.nieuw)])].filter(c => okChars(makeDrill([c]), al)).slice(0, 2);
   if (warm.length && plan.length) plan.splice(plan.filter(q => q.fase === 'garage').length, 0, { spec: { label: 'Opwarmen: je lastige letters', warm }, fase: 'training' });
   R = { lesson: L, idx: 0, results: [], lessonErrs: {}, shortenNext: false, examLike, dipName, dys: !!S.settings.dys,
-        plan, words: [], trainApm: [], delen: 0, combo: 0, timers: [], munten: 0, woordNr: 0, woordFout: false, lesZoek: {}, lesWissel: {} };
+        plan, words: [], trainApm: [], delen: 0, combo: 0, timers: [], munten: 0, woordNr: 0, woordFout: false, lesZoek: {}, lesWissel: {},
+        kijk: KC && KC.ijking ? { per: [], nu: null, straf: 0, hist: [], bezig: false, gemeld: false } : null };
   if (!examLike && world()) { W.naam(S.nick); W.uiterlijk(kartLook()); W.gebied((zoneVan(L.id) || {}).id || 'dorp'); R.delen = plan.length && plan[0].fase === 'garage' ? 0 : 4; W.delen(R.delen); }
   renderKeyboard($('#kbd-ex')); renderHands($('#hands-ex'));
   const touch = (navigator.maxTouchPoints || 0) > 0 && !matchMedia('(pointer: fine)').matches;
@@ -1074,6 +1292,10 @@ function startExercise(drillText) {
   if (!drillText && !R.examLike && ex.kind !== 'race') R.words.push(...text.split(' '));
   Object.assign(R, { ex, text, pos: 0, errors: 0, errAt: new Set(), consec: 0, active: 0, lastT: 0, waiting: false, spans: [], t0: 0, flitsDone: false, flitsVoor: undefined, roepT: 0, laatsteStuk: false, spook: 0, combo: 0, woordNr: 0, woordFout: false, muntOpBaan: false,
     prevOk: 0, posEerst: null, posFout: 0, posMis: [] });
+  if (R.kijk) {   // spiek-check: telling per oefening; niet in de garage en niet in het herhaal-rondje
+    R.kijk.nu = drillText || !R.item || R.item.fase === 'garage' ? null : { kijk: 0, ms: 0, straf: 0, tot: 0, zien: 0 };
+    R.kijk.straf = 0; R.kijk.hist = []; R.kijk.bezig = false;
+  }
   stopTimers();
   $('#ex-title').textContent = R.examLike ? L.titel : 'Les ' + L.id + ': ' + L.titel;
   $('#ex-sub').textContent = drillText ? 'Extra: alleen de lastige letters' : R.check ? 'Typ op jouw eigen manier. Fouten maken mag. De tijd start bij je eerste toets.' : R.examLike ? 'Typ zo netjes mogelijk. De tijd start bij je eerste toets.' : 'Oefening ' + (R.idx + 1) + ' van ' + R.plan.length + ' · ' + FASENAAM[R.item.fase] + (R.shortenNext ? ' · iets korter, rustig aan' : '');
@@ -1094,7 +1316,7 @@ function startExercise(drillText) {
   if (ex.kind === 'race') { const me = $('#run-me'); me.style.background = S.color; me.textContent = S.nick.charAt(0).toUpperCase(); me.style.left = '12%'; ['#run-fl', '#run-hop', '#run-vlam'].forEach(x => { $(x).style.left = '12%'; }); }
   $('#line').classList.toggle('long', !!ex.long);
   /* 3D-wereld (valt terug op de platte weergave als 3D niet kan of uit staat) */
-  R.w3 = !R.examLike && !!world();
+  R.w3 = !R.examLike && !!world(); kijkPlek();
   if (!R.w3 && W) W.pauze(true);
   $('#s-ex').classList.toggle('rw3d', R.w3);
   document.body.classList.toggle('rw3d-on', R.w3 && screen === 'ex');
@@ -1129,6 +1351,8 @@ function startExercise(drillText) {
   else if (R.w3 && eersteVan('training')) { setFlits('typen', 'Rij in je eigen tempo. Netjes gaat voor snel.'); play('rw_training_1'); W.start(); }
   else { setFlits('typen', R.idx === 0 && !drillText ? 'Jij kunt dit!' : 'Lekker bezig!'); if (R.w3) W.start(); }
   if (ex.kind === 'exam') setFlits('typen', R.check ? 'Typ zoals je altijd doet!' : 'Rustig ademen. Je kunt dit!');
+  if (R.kijk && !R.kijk.nu && R.idx === 0) setFlits('wijs', 'Hier mag je nog spieken. Op de baan let ik op je ogen!', 4000);
+  else if (R.kijk && R.kijk.nu && !R.kijk.gemeld) { R.kijk.gemeld = true; setFlits('wijs', 'Nu let ik op je ogen. Kijk naar het scherm, niet naar je handen!', 4000); }
   focusSink();
   $('#typebox').classList.remove('unfocused');
 }
@@ -1200,11 +1424,11 @@ function onTick() {
   if (ex.kind === 'race') {
     const tm = elapsedMin(), fr = k => rivaalPlek(k, tm), fp = fr('flits');
     $('#run-fl').style.left = (12 + fp * 80) + '%'; $('#run-hop').style.left = (12 + fr('hop') * 80) + '%'; $('#run-vlam').style.left = (12 + fr('vlam') * 80) + '%';
-    const plek = 1 + RIVALEN.filter(([k]) => fr(k) > R.pos / R.text.length).length;
+    const plek = 1 + RIVALEN.filter(([k]) => fr(k) > kijkKidF()).length;
     if (R.w3) { RIVALEN.forEach(([k]) => W.rivaal(k, fr(k))); const ps = $('#w-pos'); if (ps) { ps.textContent = 'Je ligt ' + plek + 'e'; ps.className = plek === 1 ? 'voor' : ''; } }
     if (fp >= 1 && !R.flitsDone) { R.flitsDone = true; setFlits('juich', 'Ik ben er! Maak jij het af?'); }
     /* Flits roept als hij inhaalt of ingehaald wordt, en bij het laatste stuk */
-    const kidF = R.pos / R.text.length, flitsVoor = fp > kidF, kies = x => x[Math.floor(Math.random() * x.length)];
+    const kidF = kijkKidF(), flitsVoor = fp > kidF, kies = x => x[Math.floor(Math.random() * x.length)];
     if (R.flitsVoor !== undefined && flitsVoor !== R.flitsVoor && performance.now() - R.roepT > 3500 && fp < .97 && kidF < .97 && kidF > .03) {
       R.roepT = performance.now(); setFlits(flitsVoor ? 'juich' : 'duim', flitsVoor ? kies(['Ik kom eraan!', 'Zoef, daar ga ik!', 'Hihi, ingehaald!']) : kies(['Hé, wacht op mij!', 'Wauw, jij bent snel!', 'Oei, ik moet harder!']), 2400); }
     R.flitsVoor = flitsVoor;
@@ -1237,12 +1461,13 @@ function typeChar(ch) {
     meetToets(target, R.prevOk && R.posEerst - R.prevOk < ZOEK_MAX ? R.posEerst - R.prevOk : null, R.posFout, R.posMis);
     R.prevOk = now; R.posEerst = null; R.posFout = 0; R.posMis = [];
     R.pos++; R.consec = 0; R.combo++;
+    if (R.kijk && R.kijk.nu) R.kijk.hist.push([now, R.pos]);   // spiek-check: waar je typen was, voor de kart die afremt
     sfx('tick'); if (!R.check) telVinger(target, true);
     if (R.w3) {
       if (R.item && R.item.fase === 'garage') {   // elke kwart van de garage-oefening = een nieuw onderdeel voor de kart
         const moet = Math.min(4, Math.floor(R.pos / R.text.length * 4 + 1e-9));
         while (R.delen < moet) { const [id, naam] = DELEN[R.delen]; R.delen++; W.onderdeel(id); wtoast('Nieuw onderdeel: ' + naam + '!'); if (R.delen < 4) playSoft('rw_onderdeel_' + R.delen); hud(); }
-      } else if (R.ex.kind !== 'speed') W.kid(R.pos / R.text.length);
+      } else if (R.ex.kind !== 'speed' && !(kijkRemt() && R.kijk.straf > 0)) W.kid(R.pos / R.text.length);   // kart remt af: dan zet de spiek-check de kart
       W.goed(R.combo); comboShow();
       if (R.combo === 10 && !(R.item && R.item.fase === 'garage')) { setFlits('juich', 'Reeks van 10! Turbo aan!', 2500); playSoft('rw_turbo'); }
     }
@@ -1296,6 +1521,7 @@ function finishExercise() {
   const stars = acc >= 95 ? 3 : acc >= 85 ? 2 : 1;
   if (!R.drill) R.results.push({ acc, stars, apm, kind: ex.kind });
   if (!R.drill && R.item && (R.item.fase === 'training' || R.item.fase === 'tunnel')) R.trainApm.push(Math.round(correct / Math.max(elapsedMin(), 0.05)));
+  const kijkNu = R.kijk && R.kijk.nu ? kijkAf() : null;
   if (ex.blind && !R.drill) {   // blind-score per dag (tunnel en blind-rondjes), voor de weekmail aan ouders
     S.blind = S.blind || {}; const b = S.blind[today()] || { g: 0, f: 0 };
     b.g += correct; b.f += R.errors; S.blind[today()] = b;
@@ -1303,7 +1529,7 @@ function finishExercise() {
   if (acc === 100 && correct >= 20) award('foutloos');
   if (timed || ex.kind === 'race') { if (apm > (S.best.apm || 0)) S.best.apm = apm; }
   if (ex.kind === 'speed') { if (apm >= 50) award('snel50'); if (apm >= 100) award('snel100'); }
-  const tEind = elapsedMin();
+  const tEind = elapsedMin() + (R.kijk && ex.kind === 'race' ? R.kijk.straf / 60000 : 0);   // spiek-check: de tijd dat je kart remde telt mee
   const plek = ex.kind === 'race' ? 1 + RIVALEN.filter(([k]) => R.text.length / R.tempi[k] < tEind).length : 0;
   const won = plek === 1;
   if (won) award('race');
@@ -1355,6 +1581,7 @@ function finishExercise() {
     '<div>' + starsHTML(stars) + '<h3>' + (R.drill ? 'Herhaal-rondje klaar!' : H(msg)) + '</h3>' +
     '<div class="muted" style="font-weight:700">' + acc + '% nauwkeurig' + (S.settings.dys ? '' : ' · ' + apm + ' aanslagen per minuut') + '</div>' +
     (sub ? '<div style="font-weight:700;margin-top:4px">' + H(sub) + '</div>' : '') +
+    (kijkNu ? '<div style="font-weight:700;margin-top:4px">' + H(kijkZin(kijkNu)) + '</div>' : '') +
     (sterUitleg ? '<div class="ster-uitleg"><div class="su-rij" aria-hidden="true">' + ['#ff6fa8', '#ff9f43', '#24bf80', '#3ba7ff', '#ffd23f', '#3ba7ff', '#24bf80', '#ff9f43', '#ff6fa8'].map(k => '<svg viewBox="0 0 24 24"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" fill="' + k + '"/></svg>').join('') + '</div>' +
       '<span>Zie je de sterren boven je kart? Eén ster voor elke vinger. Typ je heel netjes met een vinger, dan wordt zijn ster goud. Alle sterren goud? Dan krijg je gouden lak!</span></div>' : '') +
     '<button class="btn" id="ex-next">' + knop + ' <span class="kbdhint">Enter</span></button></div>';
@@ -1389,7 +1616,8 @@ function finishLesson() {
   if (S.typcheck && S.typcheck.na3) vervolgMailen();   // de ene mail na les 3, als de ouder daarom vroeg (anders gebeurt er niets)
   const bonus = stars * 5; S.munten += bonus;
   const nieuw = prev && prev.done ? [] : WINKEL.filter(it => it[4] === L.id).map(it => it[2]);
-  R.lastResult = { L, acc, stars, apm, gained, tricky, munten: R.munten + bonus, nieuw, tip: tipVanFlits() };
+  R.lastResult = { L, acc, stars, apm, gained, tricky, munten: R.munten + bonus, nieuw, tip: tipVanFlits(), spiek: spiekUitslag() };
+  R.kijk = R.kijkPer = null; kijkUit();   // camera uit: de les is klaar
   checkBadges(); save();
   if (L.id <= 3) tel('les-' + L.id + '-afgerond', 'Les ' + L.id + ' afgerond');
   sfx('win'); confetti();
@@ -1424,7 +1652,7 @@ function teaserHTML(L, next) {
 }
 function showResult(res) {
   R.waiting = true;
-  const { L, acc, stars, apm, tricky, munten = 0, nieuw = [], tip = '' } = res;
+  const { L, acc, stars, apm, tricky, munten = 0, nieuw = [], tip = '', spiek = null } = res;
   const secs = S.days[today()] || 0;
   const next = firstOpen();
   /* zonder blokken (Tim, 1-11-2026): geen kaart en geen tegels, maar gewone zinnen met de cijfers erin; één hoofdknop, de rest als tekstlinks */
@@ -1438,6 +1666,7 @@ function showResult(res) {
     '<p class="rv-groot">' + (stars === 3 ? 'Heel netjes getypt: ' : stars === 2 ? 'Goed gedaan: ' : 'Knap dat je hebt doorgezet: ') + '<b>' + acc + '%</b> goed' +
       (S.settings.dys ? ', en je oefende vandaag <b>' + Math.floor(secs / 60) + ' minuten</b>.' : ', met <b>' + apm + ' aanslagen per minuut</b>.') +
       (toetsen.length ? ' Je kent nu ook de <b>' + H(en(toetsen)) + '</b>.' : '') + '</p>' +
+    spiekTekst(spiek) +
     '<p>Je verdiende <b>' + munten + ' munten</b>.' + (nieuw.length ? ' Nieuw in je garage: ' + H(en(nieuw.map(x => x.charAt(0).toLowerCase() + x.slice(1)))) + '.' : '') + '</p>' +
     (tricky.length ? '<p>Lastig vandaag: ' + en(tricky.map(c => 'de <b>' + H(CHARNAME[c] || c.toUpperCase()) + '</b>')) + '.' + (stars < 3 ? ' Met een herhaal-rondje wordt het nog strakker.' : '') + '</p>' : '') +
     (tip ? '<p><b>Tip van Flits:</b> ' + H(tip) + '</p>' : '') +
@@ -1573,6 +1802,7 @@ function lockedModal(id) {
 }
 
 const SETTINGS = [
+  ['spiek', 'Spiek-check met de camera', 'Flits ziet of je naar het scherm kijkt of naar de toetsen. Het beeld blijft op deze computer. Een ouder zet hem aan.'],
   ['voice', 'Flits praat mee', 'Flits legt alles hardop uit en noemt de lastige letters.'],
   ['sfx', 'Zachte geluidjes', 'Een zacht tikje bij elke goede toets.'],
   ['muziek', 'Muziek tijdens het racen', 'Een vrolijk deuntje per gebied op de racebaan. Zet uit als het afleidt.'],
@@ -1587,7 +1817,10 @@ function openSettings() {
   openModal('<h2>Instellingen van ' + H(S.nick) + '</h2><p style="margin:6px 0 8px">Alles zit er standaard in, ook de dyslexie-modus.</p>' +
     SETTINGS.map(([k, t, d]) => '<label class="toggle"><span><b>' + t + '</b><small>' + d + '</small></span><span class="sw"><input type="checkbox" data-set="' + k + '"' + (S.settings[k] ? ' checked' : '') + '><span></span></span></label>').join('') +
     '<p style="font-size:13px;margin-top:12px">' + (DB.session ? 'Je voortgang wordt bewaard in je ouderaccount.' : 'Voortgang wordt alleen op dit apparaat bewaard.') + ' <a href="#" id="reset" style="color:var(--muted)">Voortgang van ' + H(S.nick) + ' wissen</a></p>');
-  document.querySelectorAll('[data-set]').forEach(i => i.addEventListener('change', () => { S.settings[i.dataset.set] = i.checked; save(); applySettings(); }));
+  document.querySelectorAll('[data-set]').forEach(i => i.addEventListener('change', () => {
+    if (i.dataset.set === 'spiek') { if (i.checked) { i.checked = false; openSpiek(); } else spiekZetUit(); return; }   // aanzetten loopt via de uitleg voor de ouder
+    S.settings[i.dataset.set] = i.checked; save(); applySettings();
+  }));
   $('#reset').onclick = ev => {
     ev.preventDefault();
     if (confirm('Weet je zeker dat je alle voortgang van ' + S.nick + ' wilt wissen?')) {
@@ -1615,6 +1848,7 @@ function openWelcome(first) {
     if (DB.session && Object.keys(DB.profiles).length >= (DB.session.maxKids || 1) && !first) { toast('Je account is voor ' + DB.session.maxKids + ' kind(eren).'); return; }
     S = fixProfile(newProfile(v, color)); save(); applySettings();
     closeModal(); renderMap(); show('map');
+    if (spiekNaWelkom) { spiekNaWelkom = false; openSpiek(); }
   };
   $('#nick-go').onclick = go;
   $('#nick').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); go(); } });
@@ -1656,7 +1890,7 @@ function openParents() {
   if (DB.session && DB.session.token) {
     const kids = Object.values(DB.profiles);
     openModal('<h2>Voor ouders</h2><p style="margin-top:6px">Ingelogd als <b>' + H(DB.session.email) + '</b>.</p>' + rapportKnop() +
-      kids.map(weekMailHTML).join('') +
+      kids.map(p => weekMailHTML(p) + spiekOuders(p)).join('') +
       '<label class="toggle" style="margin-top:8px"><span><b>Wekelijkse mail</b><small>Elke zondagavond een korte update per kind.</small></span><span class="sw"><input type="checkbox" id="wm"' + (DB.session.mail !== false ? ' checked' : '') + '><span></span></span></label>' +
       '<div class="row" style="margin-top:14px"><button class="btn ghost" id="pl">Spelers beheren</button><button class="btn ghost" id="lo">Uitloggen</button></div>');
     $('#wm').onchange = async e => { DB.session.mail = e.target.checked; persist(); try { await api('setMail', { token: DB.session.token, mail: e.target.checked }); toast('Opgeslagen'); } catch (err) { toast('Opslaan lukte niet, probeer later opnieuw.'); } };
@@ -1664,7 +1898,7 @@ function openParents() {
     $('#lo').onclick = () => { if (confirm('Uitloggen op dit apparaat?')) { DB.session = null; persist(); closeModal(); renderMap(); } };
     return;
   }
-  openModal('<h2>Voor ouders</h2>' + rapportKnop() +
+  openModal('<h2>Voor ouders</h2>' + rapportKnop() + (S ? spiekOuders(S) : '') +
     '<p style="margin-top:6px">Log in met het e-mailadres waarmee je hebt betaald en de toegangscode uit je mail. Dan staat de voortgang veilig in je account, op elk apparaat, en krijg je de wekelijkse update.</p>' +
     '<label class="fl" for="lg-mail">E-mailadres</label><input class="field" id="lg-mail" type="email" autocomplete="email" placeholder="naam@voorbeeld.nl">' +
     '<label class="fl" for="lg-code">Toegangscode</label><input class="field" id="lg-code" autocomplete="off" placeholder="FLITS-XXXX-XXXX" style="text-transform:uppercase">' +
@@ -1772,6 +2006,7 @@ async function boot() {
   else { S = fixProfile(newProfile('Speler')); applySettings(); renderMap(); show('map'); S = null; openWelcome(true); }
   const params = new URLSearchParams(location.search);
   if (params.get('code') || params.get('login')) openParents();
+  else if (params.has('spiekcheck') || params.has('kijkles')) openSpiek();   // link van de site (zonder speler eerst de welkomstvraag)
 }
 boot();
 })();

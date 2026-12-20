@@ -1,0 +1,10 @@
+MediaPipe Tasks Vision 1.1.1 (@mediapipe/tasks-vision op npm, 14-10-2026), van Google.
+Licentie: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+Copyright The MediaPipe Authors.
+
+Het gezichtsmodel ../../models/face_landmarker.task komt van
+https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+(MediaPipe Face Landmarker, Apache License 2.0).
+
+Gebruikt door assets/js/kijkcheck.js (de spiek-check). Alles draait in de browser van de gebruiker;
+de bestanden staan op onze eigen site, zodat er geen verzoek naar Google gaat.

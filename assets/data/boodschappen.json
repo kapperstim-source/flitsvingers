@@ -22,7 +22,7 @@
   },
   "kijken": {
    "kop": "Kijkt je kind naar het scherm, |of naar de toetsen?",
-   "zin": "Wie typen niet leert, leert het zichzelf aan, met de ogen op de toetsen. In de tunnel van Flitsvingers verdwijnt het toetsenbord van het scherm. Zo leert je kind typen zonder te kijken.",
+   "zin": "Wie typen niet leert, leert het zichzelf aan, met de ogen op de toetsen. In de tunnel van Flitsvingers verdwijnt het toetsenbord van het scherm. En met de spiek-check ziet Flits het als je kind toch naar de toetsen kijkt.",
    "woorden": "kijk|ogen",
    "sinds": "2026-11-01"
   },
@@ -32,6 +32,12 @@
    "woorden": "sint|cadeau|schoen|pakjes",
    "tot": "2026-12-06",
    "sinds": "2026-11-01"
+  },
+  "spieken": {
+   "kop": "Blind leren typen, |zonder spieken",
+   "zin": "Veel typecursussen zijn duur, en toch kan je kind stiekem naar de toetsen blijven kijken. Dat kan anders. Met onze spiek-check ziet Flits het meteen als je kind spiekt. Je zet hem zelf aan, of uit.",
+   "woorden": "spiek",
+   "sinds": "2026-12-20"
   }
  }
 }

@@ -273,6 +273,9 @@ body.nohands .hands{display:none}
 .sheet{position:relative;width:min(600px,100%);max-height:92vh;overflow:auto;background:var(--card);border-radius:28px;padding:28px;box-shadow:0 30px 80px rgba(24,32,58,.25)}
 .sheet .x{position:absolute;top:14px;right:14px;width:38px;height:38px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:22px;line-height:1}
 .welcomeimg{width:140px;margin:-6px auto 6px}
+.typebox.metcam .line,.typebox.metcam .hint,.typebox.metcam .stats{margin-right:150px}
+.spiek-regel{margin:14px auto 0;text-align:center;font-size:15px;font-weight:600;color:var(--muted)}
+.tekstknop{background:none;border:0;padding:4px 2px;font:inherit;font-weight:800;color:var(--ink);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .toggle{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-bottom:1px solid var(--line)}
 .toggle b{display:block;font-size:15px}
 .toggle small{color:var(--muted);font-size:13px;line-height:1.4;font-weight:600}
@@ -595,7 +598,7 @@ body.calm *{animation:none!important;transition:none!important}
       <img src="assets/img/flits_diploma.webp" alt="" width="472" height="640" loading="lazy">
       <div>
         <h2 id="cta-title">Vond je het leuk?</h2>
-        <p id="cta-text" style="margin-top:6px">De volledige cursus: 30 lessen, proefexamens en een echt diploma. Tot en met 5 december €24,95 in plaats van €49 (bijna 50% korting), geen abonnement.</p>
+        <p id="cta-text" style="margin-top:6px">De volledige cursus: 30 lessen, proefexamens en een echt diploma. Eenmalig €49, geen abonnement.</p>
       </div>
       <a class="btn yellow" id="cta-btn" href="index.html#prijs">Bekijk de cursus</a>
     </div>
@@ -630,6 +633,7 @@ body.calm *{animation:none!important;transition:none!important}
       <div class="row" style="justify-content:center;margin-top:22px">
         <button class="btn" id="intro-start">Ik ben er klaar voor <span class="kbdhint">Spatie</span></button>
       </div>
+      <p class="spiek-regel" id="intro-spiek" hidden></p>
     </div>
   </section>
 
@@ -724,7 +728,7 @@ body.calm *{animation:none!important;transition:none!important}
 
 <script src="assets/js/config.js"></script>
 <script src="assets/js/typrapport.js?v=2"></script>
-<script src="assets/js/app.js?v=24"></script>
+<script src="assets/js/app.js?v=27"></script>
 <script>window.goatcounter = { path: function () { return location.pathname }, endpoint: 'https://flitsvingers.goatcounter.com/count' };
 // count.js stuurt ook het ?-deel van de link mee: bij een e-mailadres, code of naam in de link tellen we niet
 if (!/[?&](email|code|id|l|nick|test|done|session_id)=/i.test(location.search)) { var gcs = document.createElement('script'); gcs.async = true; gcs.src = 'https://gc.zgo.at/count.js'; gcs.setAttribute('data-goatcounter', 'https://flitsvingers.goatcounter.com/count'); document.head.appendChild(gcs); }</script>
